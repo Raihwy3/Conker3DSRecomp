@@ -370,12 +370,25 @@ constexpr float kGuard = 1024.0f;   // pixels beyond the screen centre, each axi
 // and what the in-betweens move; the context sets it per list.
 float g_screen_cull_slack = -1.0f;
 float g_screen_cull_x0 = 0.0f;
+float g_cull_lo_x = 0.0f, g_cull_hi_x = 320.0f, g_cull_lo_y = 0.0f, g_cull_hi_y = 240.0f;
+float g_half_w = 160.0f, g_half_h = 120.0f;
+int g_cull_sw = 320, g_cull_sh = 240;
+inline void update_cull_bounds() {
+    const float sw = (float)g_cull_sw, sh = (float)g_cull_sh;
+    const float sx = g_screen_cull_slack * sw, sy = g_screen_cull_slack * sh;
+    g_cull_lo_x = -g_screen_cull_x0 - sx;
+    g_cull_hi_x = sw + g_screen_cull_x0 + sx;
+    g_cull_lo_y = -sy;
+    g_cull_hi_y = sh + sy;
+    g_half_w = sw * 0.5f;
+    g_half_h = sh * 0.5f;
+}
 template <typename V>
 inline bool off_screen(const V& a, const V& b, const V& c, int screen_w, int screen_h) {
+    (void)screen_w; (void)screen_h;
     if (fneg(g_screen_cull_slack)) return false;
     if (!fpos(a.w) || !fpos(b.w) || !fpos(c.w)) return false;
-    const float sx = g_screen_cull_slack * (float)screen_w, sy = g_screen_cull_slack * (float)screen_h;
-    const float lo_x = -g_screen_cull_x0 - sx, hi_x = (float)screen_w + g_screen_cull_x0 + sx, lo_y = -sy, hi_y = (float)screen_h + sy;
+    const float lo_x = g_cull_lo_x, hi_x = g_cull_hi_x, lo_y = g_cull_lo_y, hi_y = g_cull_hi_y;
     if (fneg(a.x - lo_x * a.w) && fneg(b.x - lo_x * b.w) && fneg(c.x - lo_x * c.w)) return true;
     if (fpos(a.x - hi_x * a.w) && fpos(b.x - hi_x * b.w) && fpos(c.x - hi_x * c.w)) return true;
     if (fneg(a.y - lo_y * a.w) && fneg(b.y - lo_y * b.w) && fneg(c.y - lo_y * c.w)) return true;
@@ -383,9 +396,10 @@ inline bool off_screen(const V& a, const V& b, const V& c, int screen_w, int scr
     return false;
 }
 inline bool in_guard_band(const Vtx3ds& v, int screen_w, int screen_h) {
+    (void)screen_w; (void)screen_h;
     if (!fpos(v.w) || fneg(v.z)) return false;
     const float gx = kGuard * v.w;
-    const float dx = v.x - (float)screen_w * 0.5f * v.w, dy = v.y - (float)screen_h * 0.5f * v.w;
+    const float dx = v.x - g_half_w * v.w, dy = v.y - g_half_h * v.w;
     return fabs_le(dx, gx) && fabs_le(dy, gx);
 }
 inline Vtx3ds lerp_vtx(const Vtx3ds& p, const Vtx3ds& q, float t) {
@@ -883,12 +897,22 @@ struct Interpreter::Impl {
         float dir[3]{};
         float pos[3]{};
         float ca = 0.0f;
+        float ca_scaled = 0.0f;   // ca * 32768.0f for division-free attenuation
     };
     bool cbfd_advanced_lighting = false;
     uint32_t cbfd_normal_base = 0;
     int cbfd_num_lights = 0;
     CbfdLight cbfd_lights[12]{};
+    float cbfd_ldir[12][3]{};
+    float cbfd_lk[2][3]{};
+    uint16_t cbfd_ldir_mask = 0;
+    bool cbfd_lk_valid = false;
     float cbfd_coord_mod[20]{};
+    bool aspect_4x3 = false;
+    bool fp_head_cull_cached = false;
+    uint32_t tri_cache_seq = ~0u;
+    float tri_uls = 0.0f, tri_ult = 0.0f, tri_ss = 1.0f, tri_st = 1.0f, tri_zprim = -1.0f;
+    uint32_t tri_cull = 0;
     int16_t fog_mul = 0, fog_off = 0;
     uint32_t proj_id = 0;
     // gEXMatrixGroup id stacks as RT64 keeps them: a push adds a level, the
@@ -1049,7 +1073,8 @@ struct Interpreter::Impl {
     bool cull_dl_test(int v0, int vn) {
         if (!cull_dl || skim || cur_rtt >= 0 || v0 < 0 || vn < v0 || vn >= kMaxVerts) return false;
         const float sx = 0.25f * (float)screen_w, sy = 0.25f * (float)screen_h;
-        const float x_lo = -geo.x0 - sx, x_hi = (float)screen_w + geo.x0 + sx, y_lo = -sy, y_hi = (float)screen_h + sy;
+        const float x0_margin = aspect_4x3 ? 0.0f : geo.x0;
+        const float x_lo = -x0_margin - sx, x_hi = (float)screen_w + x0_margin + sx, y_lo = -sy, y_hi = (float)screen_h + sy;
         enum : uint32_t { kNegX = 1, kPosX = 2, kNegY = 4, kPosY = 8, kNear = 16, kAll = 31 };
         uint32_t all = kAll;
         for (int i = v0; i <= vn && all != 0; i++) {
@@ -1768,13 +1793,13 @@ struct Interpreter::Impl {
         // gEXSetViewportAlign), moved with the span.
         const float tx = bottom_span ? vp.trans_raw + bottom_dx : stretch ? stretch_x(vp.trans_stretch) : vp.trans[0];
         const float ty = bottom_span ? vp.trans[1] + bottom_dy : vp.trans[1];
-        float m[4][4];
+        VtxCtx x;
         for (int i = 0; i < 4; i++) {
             const float cx = mvp.m[i][0], cy = mvp.m[i][1], cz = mvp.m[i][2], cw = mvp.m[i][3];
-            m[i][0] = cx * sx + cw * tx;
-            m[i][1] = cy * sy + cw * ty;
-            m[i][2] = 0.5f * (cz + cw);
-            m[i][3] = cw;
+            x.m[i][0] = cx * sx + cw * tx;
+            x.m[i][1] = cy * sy + cw * ty;
+            x.m[i][2] = 0.5f * (cz + cw);
+            x.m[i][3] = cw;
         }
         const float fm = (float)fog_mul, fo = (float)fog_off;
         const int32_t amb0 = ambient[0] << 16, amb1 = ambient[1] << 16, amb2 = ambient[2] << 16;
@@ -1797,7 +1822,7 @@ struct Interpreter::Impl {
                 xe = &L.xf[xf_i];
                 if (ip->recording) {
                     Interpreter::Interp::LoadCtx lc;
-                    memcpy(lc.m, m, sizeof(lc.m));
+                    memcpy(lc.m, x.m, sizeof(lc.m));
                     lc.sx = sx; lc.sy = sy; lc.tx = tx; lc.ty = ty;
                     lc.xf = xf_i; lc.pj = pj_i;
                     lc.uscale = uscale; lc.vscale = vscale; lc.fm = fm; lc.fo = fo;
@@ -1823,8 +1848,6 @@ struct Interpreter::Impl {
             vi0 = v_i;
             v_i += (uint32_t)(hi - lo);
         }
-        VtxCtx x;
-        memcpy(x.m, m, sizeof(x.m));
         x.uscale = uscale; x.vscale = vscale; x.fm = fm; x.fo = fo;
         x.lit = lit && !cbfd_lit; x.texgen = texgen; x.fogged = fogged;
         x.shade = 0;
@@ -1840,27 +1863,42 @@ struct Interpreter::Impl {
             sh.scale_s = (float)texture.scaleS; sh.scale_t = (float)texture.scaleT;
             sh.linear = (geometry_mode & G_TEXTURE_GEN_LINEAR) != 0;
         }
-        float cbfd_ldir[12][3]{};
-        float cbfd_lk[2][3]{};
         int cbfd_nl = 0;
+        const bool cbfd_point_lit = cbfd_advanced_lighting && ((geometry_mode & G_POINT_LIGHTING) != 0);
         if (cbfd_lit) {
-            const Mtx& mv = light_mv();
             cbfd_nl = std::min(cbfd_num_lights, 11);
-            for (int l = 0; l < cbfd_nl; l++) {
-                float d[3];
-                for (int k = 0; k < 3; k++) d[k] = cbfd_lights[l].dir[0] * mv.m[k][0] + cbfd_lights[l].dir[1] * mv.m[k][1] + cbfd_lights[l].dir[2] * mv.m[k][2];
-                float len = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-                float inv = len > 0.0f ? 1.0f / len : 0.0f;
-                cbfd_ldir[l][0] = d[0] * inv; cbfd_ldir[l][1] = d[1] * inv; cbfd_ldir[l][2] = d[2] * inv;
+            if (ldir_dirty) {
+                cbfd_ldir_mask = 0;
+                cbfd_lk_valid = false;
+                ldir_dirty = false;
             }
-            if (texgen) {
-                for (int j = 0; j < 2; j++) {
-                    float d[3];
-                    for (int k = 0; k < 3; k++) d[k] = lookat[j][0] * mv.m[k][0] + lookat[j][1] * mv.m[k][1] + lookat[j][2] * mv.m[k][2];
-                    float len = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-                    float inv = len > 0.0f ? 1.0f / len : 0.0f;
-                    cbfd_lk[j][0] = d[0] * inv; cbfd_lk[j][1] = d[1] * inv; cbfd_lk[j][2] = d[2] * inv;
+            const Mtx& mv = light_mv();
+            if (cbfd_advanced_lighting && cbfd_nl > 0) {
+                const int lo_l = cbfd_point_lit ? 0 : (cbfd_nl - 1);
+                for (int l = lo_l; l < cbfd_nl; l++) {
+                    const uint16_t bit = (uint16_t)(1u << l);
+                    if (cbfd_ldir_mask & bit) continue;
+                    const float lx = cbfd_lights[l].dir[0], ly = cbfd_lights[l].dir[1], lz = cbfd_lights[l].dir[2];
+                    const float d0 = lx * mv.m[0][0] + ly * mv.m[0][1] + lz * mv.m[0][2];
+                    const float d1 = lx * mv.m[1][0] + ly * mv.m[1][1] + lz * mv.m[1][2];
+                    const float d2 = lx * mv.m[2][0] + ly * mv.m[2][1] + lz * mv.m[2][2];
+                    const float len_sq = d0 * d0 + d1 * d1 + d2 * d2;
+                    const float inv = len_sq > 0.0f ? (1.0f / 127.0f) / sqrtf(len_sq) : 0.0f;
+                    cbfd_ldir[l][0] = d0 * inv; cbfd_ldir[l][1] = d1 * inv; cbfd_ldir[l][2] = d2 * inv;
+                    cbfd_ldir_mask |= bit;
                 }
+            }
+            if (texgen && !cbfd_lk_valid) {
+                for (int j = 0; j < 2; j++) {
+                    const float lx = lookat[j][0], ly = lookat[j][1], lz = lookat[j][2];
+                    const float d0 = lx * mv.m[0][0] + ly * mv.m[0][1] + lz * mv.m[0][2];
+                    const float d1 = lx * mv.m[1][0] + ly * mv.m[1][1] + lz * mv.m[1][2];
+                    const float d2 = lx * mv.m[2][0] + ly * mv.m[2][1] + lz * mv.m[2][2];
+                    const float len_sq = d0 * d0 + d1 * d1 + d2 * d2;
+                    const float inv = len_sq > 0.0f ? (1.0f / 127.0f) / sqrtf(len_sq) : 0.0f;
+                    cbfd_lk[j][0] = d0 * inv; cbfd_lk[j][1] = d1 * inv; cbfd_lk[j][2] = d2 * inv;
+                }
+                cbfd_lk_valid = true;
             }
         }
         // Deferred triangles: the load's vertices go to fresh entries, as
@@ -1902,15 +1940,17 @@ struct Interpreter::Impl {
                 if (xe->vtc) { tu += ((float)p[3] - tu) * vw; tv += ((float)p[4] - tv) * vw; }
             }
             uint8_t c0 = src[15], c1 = src[14], c2 = src[13], c3 = src[12];
+            bool have_clip = false;
+            float clip_x = 0.0f, clip_y = 0.0f, clip_z = 0.0f;
             if (cbfd_lit) {
                 const int16_t flag = *(const int16_t*)(src + 4);
                 if (flag >= 0) {
                     float nx = 0.0f, ny = 0.0f, nz = 0.0f;
                     if (cbfd_advanced_lighting) {
                         const uint32_t norm_off = cbfd_normal_base + ((uint32_t)(v0 + i) << 1);
-                        nx = (float)(int8_t)r8(norm_off + 0) * (1.0f / 127.0f);
-                        ny = (float)(int8_t)r8(norm_off + 1) * (1.0f / 127.0f);
-                        nz = (float)(int8_t)(flag & 0xFF) * (1.0f / 127.0f);
+                        nx = (float)(int8_t)r8(norm_off + 0);
+                        ny = (float)(int8_t)r8(norm_off + 1);
+                        nz = (float)(int8_t)(flag & 0xFF);
                     }
                     if (texgen) {
                         float u = std::clamp(nx * cbfd_lk[0][0] + ny * cbfd_lk[0][1] + nz * cbfd_lk[0][2], -1.0f, 1.0f);
@@ -1925,53 +1965,68 @@ struct Interpreter::Impl {
                         tu = std::clamp(u * 32.0f, -32768.0f, 32767.0f);
                         tv = std::clamp(v * 32.0f, -32768.0f, 32767.0f);
                     }
-                    const float cx = ob0 * mvp.m[0][0] + ob1 * mvp.m[1][0] + ob2 * mvp.m[2][0] + mvp.m[3][0];
-                    const float cy = ob0 * mvp.m[0][1] + ob1 * mvp.m[1][1] + ob2 * mvp.m[2][1] + mvp.m[3][1];
-                    const float cz = ob0 * mvp.m[0][2] + ob1 * mvp.m[1][2] + ob2 * mvp.m[2][2] + mvp.m[3][2];
-                    const float px = (cx + cbfd_coord_mod[8]) * cbfd_coord_mod[12];
-                    const float py = (cy + cbfd_coord_mod[9]) * cbfd_coord_mod[13];
-                    const float pz = (cz + cbfd_coord_mod[10]) * cbfd_coord_mod[14];
                     float lr = cbfd_lights[cbfd_nl].r;
                     float lg = cbfd_lights[cbfd_nl].g;
                     float lb = cbfd_lights[cbfd_nl].b;
-                    if (cbfd_advanced_lighting && cbfd_nl - 1 >= 0) {
+                    if (cbfd_advanced_lighting && cbfd_nl > 0) {
                         const int dl = cbfd_nl - 1;
                         const float d = nx * cbfd_ldir[dl][0] + ny * cbfd_ldir[dl][1] + nz * cbfd_ldir[dl][2];
-                        const float intensity = std::min(1.0f, d);
-                        if (intensity > 0.0f) {
+                        if (d > 0.0f) {
+                            const float intensity = d < 1.0f ? d : 1.0f;
                             lr += intensity * cbfd_lights[dl].r;
                             lg += intensity * cbfd_lights[dl].g;
                             lb += intensity * cbfd_lights[dl].b;
                         }
                     }
-                    for (int l = cbfd_nl - 2; l >= 0; l--) {
-                        const float vx = px - cbfd_lights[l].pos[0];
-                        const float vy = py - cbfd_lights[l].pos[1];
-                        const float vz = pz - cbfd_lights[l].pos[2];
-                        const float len = 2.0f * (vx * vx + vy * vy + vz * vz) * (1.0f / 65536.0f);
-                        float intensity = len > 0.0f ? std::min(1.0f, cbfd_lights[l].ca / len) : 1.0f;
-                        if (cbfd_advanced_lighting && (geometry_mode & G_POINT_LIGHTING)) {
-                            const float d = nx * cbfd_ldir[l][0] + ny * cbfd_ldir[l][1] + nz * cbfd_ldir[l][2];
-                            intensity *= std::min(1.0f, d);
-                        }
-                        if (intensity > 0.0f) {
-                            lr += intensity * cbfd_lights[l].r;
-                            lg += intensity * cbfd_lights[l].g;
-                            lb += intensity * cbfd_lights[l].b;
+                    if (cbfd_nl >= 2) {
+                        clip_x = ob0 * mvp.m[0][0] + ob1 * mvp.m[1][0] + ob2 * mvp.m[2][0] + mvp.m[3][0];
+                        clip_y = ob0 * mvp.m[0][1] + ob1 * mvp.m[1][1] + ob2 * mvp.m[2][1] + mvp.m[3][1];
+                        clip_z = ob0 * mvp.m[0][2] + ob1 * mvp.m[1][2] + ob2 * mvp.m[2][2] + mvp.m[3][2];
+                        have_clip = true;
+                        const float px = (clip_x + cbfd_coord_mod[8]) * cbfd_coord_mod[12];
+                        const float py = (clip_y + cbfd_coord_mod[9]) * cbfd_coord_mod[13];
+                        const float pz = (clip_z + cbfd_coord_mod[10]) * cbfd_coord_mod[14];
+                        for (int l = cbfd_nl - 2; l >= 0; l--) {
+                            const CbfdLight& L = cbfd_lights[l];
+                            if (L.ca_scaled <= 0.0f) continue;
+                            float dir_mul = 1.0f;
+                            if (cbfd_point_lit) {
+                                const float d = nx * cbfd_ldir[l][0] + ny * cbfd_ldir[l][1] + nz * cbfd_ldir[l][2];
+                                if (d <= 0.0f) continue;
+                                dir_mul = d < 1.0f ? d : 1.0f;
+                            }
+                            const float vx = px - L.pos[0];
+                            const float vy = py - L.pos[1];
+                            const float vz = pz - L.pos[2];
+                            const float dist_sq = vx * vx + vy * vy + vz * vz;
+                            const float atten = (dist_sq <= L.ca_scaled) ? 1.0f : (L.ca_scaled / dist_sq);
+                            const float intensity = atten * dir_mul;
+                            lr += intensity * L.r;
+                            lg += intensity * L.g;
+                            lb += intensity * L.b;
                         }
                     }
-                    lr = std::min(1.0f, lr);
-                    lg = std::min(1.0f, lg);
-                    lb = std::min(1.0f, lb);
-                    c0 = (uint8_t)(lr * (float)c0);
-                    c1 = (uint8_t)(lg * (float)c1);
-                    c2 = (uint8_t)(lb * (float)c2);
+                    if (lr < 1.0f) c0 = (uint8_t)(lr * (float)c0);
+                    if (lg < 1.0f) c1 = (uint8_t)(lg * (float)c1);
+                    if (lb < 1.0f) c2 = (uint8_t)(lb * (float)c2);
                 }
             }
             LoadedVertex* vp = &vtx[v0 + i];
             if (dlog != nullptr) { const uint32_t e = dfr->used++; dfr->raw[e].ctx = Interpreter::Defer::kDone; dslot[v0 + i] = e; vp = &dlog[e]; }
             LoadedVertex& v = *vp;
-            shade_vertex(v, x, &sh, ob0, ob1, ob2, tu, tv, c0, c1, c2, c3);
+            if (have_clip) {
+                const float cw = ob0 * mvp.m[0][3] + ob1 * mvp.m[1][3] + ob2 * mvp.m[2][3] + mvp.m[3][3];
+                v.x = clip_x * sx + cw * tx;
+                v.y = clip_y * sy + cw * ty;
+                v.z = 0.5f * (clip_z + cw);
+                v.w = cw;
+                v.u = tu * uscale;
+                v.v = tv * vscale;
+                v.r = c0; v.g = c1; v.b = c2;
+                v.a = fogged ? rsp_fog(v.z, v.w, fm, fo) : c3;
+            } else {
+                shade_vertex(v, x, &sh, ob0, ob1, ob2, tu, tv, c0, c1, c2, c3);
+            }
             if (xe != nullptr && ip->recording) {
                 Interpreter::Interp::LoadedVtx q;
                 q.ob[0] = *(const int16_t*)(src + 2); q.ob[1] = *(const int16_t*)(src + 0); q.ob[2] = *(const int16_t*)(src + 6);
@@ -2327,24 +2382,32 @@ struct Interpreter::Impl {
             defer_tri(i0, i1, i2);
             return;
         }
-        LoadedVertex a = slot(i0); LoadedVertex b = slot(i1); LoadedVertex c = slot(i2);
+        LoadedVertex tmp_a, tmp_b, tmp_c;
+        const LoadedVertex* pa = &slot(i0);
+        const LoadedVertex* pb = &slot(i1);
+        const LoadedVertex* pc = &slot(i2);
         if (focus_ortho_hud) {
+            tmp_a = *pa; tmp_b = *pb; tmp_c = *pc;
             if (hud_stretch) {
                 auto map_v = [&](LoadedVertex& v) {
                     const float w = v.w != 0.0f ? v.w : 1.0f;
                     v.x = ((v.x / w - focus_rect[0]) * focus_sx) * w;
                     v.y = ((v.y / w - focus_rect[1]) * focus_sy) * w;
                 };
-                map_v(a); map_v(b); map_v(c);
+                map_v(tmp_a); map_v(tmp_b); map_v(tmp_c);
             } else {
                 auto map_h = [&](LoadedVertex& v) {
                     const float w = v.w != 0.0f ? v.w : 1.0f;
                     v.x = (hud_dst_x + (v.x / w - hud_src_x) * hud_scale) * w;
                     v.y = (hud_dst_y + (v.y / w - hud_src_y) * hud_scale) * w;
                 };
-                map_h(a); map_h(b); map_h(c);
+                map_h(tmp_a); map_h(tmp_b); map_h(tmp_c);
             }
+            pa = &tmp_a; pb = &tmp_b; pc = &tmp_c;
         }
+        const LoadedVertex& a = *pa;
+        const LoadedVertex& b = *pb;
+        const LoadedVertex& c = *pc;
         if (ip != nullptr && ip->recording) {
             // Frame interpolation: the triangle as build_inbetween draws it
             // again (its texel coordinates as below, culled or not): its
@@ -2381,7 +2444,7 @@ struct Interpreter::Impl {
                 }
             }
         }
-        if (rt64_3ds::first_person_head_cull() && cur_rtt < 0 &&
+        if (fp_head_cull_cached && cur_rtt < 0 &&
             (mv_groups[mv_group_depth] & 0xFF00FFFFu) == 0x43000000u &&
             (a.w < 22.0f || b.w < 22.0f || c.w < 22.0f)) {
             return;
@@ -2390,19 +2453,28 @@ struct Interpreter::Impl {
             defer_tri(i0, i1, i2);
             return;
         }
-        const Tile& tl = tiles[texture.tile & 7];
-        // (tile_du/dv: the in-between frame's tile scroll, else 0.)
-        const float uls = (float)(tl.uls >> 2) + tile_du[0], ult = (float)(tl.ult >> 2) + tile_dv[0];
-        const float ss = shift_scale(tl.shifts), st = shift_scale(tl.shiftt);
-        const bool snap = r->tex[0].snapshot;
-        output_tri(TriSink{ &out->verts, &r->count, &stats->tris, &stats->clipped, &stats->tris_lost_vbo, screen_w, screen_h, no_near_clip },
-                   a, b, c, cull_bits(), ss, st, uls, ult,
-                   (othermode_l & G_ZS_PRIM) != 0 ? prim_z_tri() : -1.0f, [&](float& u, float& v) {
-            if (img) { u += img_du; v += img_dv; }
-            else if (snap) snapshot_uv(r->tex[0], u, v, u, v, proj_stretch());
-            else if (r->tex[0].frame) frame_uv(r->tex[0], u, v, u, v, proj_stretch() && cur_rtt < 0);
-            else if (r->tex[0].rtt >= 0) rtt_uv(r->tex[0], u, v);
-        });
+        if (tri_cache_seq != state_seq || ip != nullptr) {
+            tri_cache_seq = state_seq;
+            const Tile& tl = tiles[texture.tile & 7];
+            tri_uls = (float)(tl.uls >> 2) + tile_du[0];
+            tri_ult = (float)(tl.ult >> 2) + tile_dv[0];
+            tri_ss = shift_scale(tl.shifts);
+            tri_st = shift_scale(tl.shiftt);
+            tri_cull = cull_bits();
+            tri_zprim = (othermode_l & G_ZS_PRIM) != 0 ? prim_z_tri() : -1.0f;
+        }
+        const TriSink sink{ &out->verts, &r->count, &stats->tris, &stats->clipped, &stats->tris_lost_vbo, screen_w, screen_h, no_near_clip };
+        if (!img && !r->tex[0].snapshot && !r->tex[0].frame && r->tex[0].rtt < 0) {
+            output_tri(sink, a, b, c, tri_cull, tri_ss, tri_st, tri_uls, tri_ult, tri_zprim, [](float&, float&) {});
+        } else {
+            const bool snap = r->tex[0].snapshot;
+            output_tri(sink, a, b, c, tri_cull, tri_ss, tri_st, tri_uls, tri_ult, tri_zprim, [&](float& u, float& v) {
+                if (img) { u += img_du; v += img_dv; }
+                else if (snap) snapshot_uv(r->tex[0], u, v, u, v, proj_stretch());
+                else if (r->tex[0].frame) frame_uv(r->tex[0], u, v, u, v, proj_stretch() && cur_rtt < 0);
+                else if (r->tex[0].rtt >= 0) rtt_uv(r->tex[0], u, v);
+            });
+        }
     }
 
     // A deferred triangle: its three vertices, in the run of the record and
@@ -2776,7 +2848,7 @@ struct Interpreter::Impl {
         // Conker's full-screen effects stop a couple of pixels inside its
         // 292x216 frame. Treat that existing scissor slack as full coverage,
         // without stretching inset HUD panels or offscreen targets.
-        const bool inset_cover = scissor_slack > 0 && plain_origins && cur_rtt < 0 && !bottom_span &&
+        const bool inset_cover = !aspect_4x3 && scissor_slack > 0 && plain_origins && cur_rtt < 0 && !bottom_span &&
             rect_aspect != kAspectAdjust && ulx >= 0.0f && ulx <= (float)scissor_slack &&
             lrx >= (float)(screen_w - scissor_slack) && lrx <= (float)(screen_w + scissor_slack) &&
             uly >= 0.0f && uly <= (float)scissor_slack &&
@@ -2786,9 +2858,9 @@ struct Interpreter::Impl {
         // mapping and horizontal expansion restore it 1:1; zooming vertically
         // as well would distort the paused scene. Only native 4:3 RAM images
         // need a uniform zoom-to-fill.
-        const bool zoom = rect_aspect == kAspectZoom && cur_rtt < 0 && !bottom_span &&
+        const bool zoom = !aspect_4x3 && rect_aspect == kAspectZoom && cur_rtt < 0 && !bottom_span &&
             !(textured && (r.tex[0].snapshot || r.tex[0].frame));
-        const bool stretch = ((textured && (r.tex[0].snapshot || r.tex[0].frame)) || (plain_origins && ulx <= 0.0f && lrx >= (float)screen_w) ||
+        const bool stretch = !aspect_4x3 && ((textured && (r.tex[0].snapshot || r.tex[0].frame)) || (plain_origins && ulx <= 0.0f && lrx >= (float)screen_w) ||
                               rect_aspect == kAspectStretch || zoom || inset_cover || cover) && rect_aspect != kAspectAdjust && cur_rtt < 0 && !bottom_span;
         const float ulx_n64 = ulx, lrx_n64 = lrx;     // before any stretch (merge_rect_slices)
         if (bottom_span) { ulx += bottom_dx; lrx += bottom_dx; uly += bottom_dy; lry += bottom_dy; }
@@ -3164,7 +3236,7 @@ struct Interpreter::Impl {
     float stretch_k() const { return geo.wide_w / (float)screen_w; }
     float stretch_x(float x) const { return x * stretch_k() - geo.x0; }
     static constexpr uint8_t kAspectStretch = 1, kAspectAdjust = 2, kAspectZoom = 3;
-    bool proj_stretch() const { return proj_aspects[proj_group_depth] == kAspectStretch; }
+    bool proj_stretch() const { return !aspect_4x3 && proj_aspects[proj_group_depth] == kAspectStretch; }
     // A scissor still in 4:3 space goes wide with stretched content; one set
     // through origins already is.
     void effective_scissor(int16_t* out, bool stretch) const {
@@ -3567,6 +3639,7 @@ struct Interpreter::Impl {
                                 L.pos[1] = (float)r16(addr + 34);
                                 L.pos[2] = (float)r16(addr + 36);
                                 L.ca = (float)r8(addr + 12) * (1.0f / 16.0f);
+                                L.ca_scaled = L.ca * 32768.0f;
                             }
                         } else if (offset < 0x30) {
                             int k = offset / 0x18;
@@ -3953,6 +4026,8 @@ struct Interpreter::Impl {
 
     void begin_list(FrameRecord& o) {
         out = &o;
+        fp_head_cull_cached = rt64_3ds::first_person_head_cull();
+        tri_cache_seq = ~0u;
         mv_depth = 0;
         mvp_dirty = true;
         proj_group_depth = mv_group_depth = 0;
@@ -4477,7 +4552,7 @@ void Interpreter::set_bottom_hud(bool on) { impl_->bottom_allowed = on; }
 void Interpreter::set_force_branch_z(bool on) { impl_->force_branch_z = on; }
 void Interpreter::set_cull_dl(bool on) { impl_->cull_dl = on; }
 void Interpreter::set_no_near_clip(bool on) { impl_->no_near_clip = on; }
-void Interpreter::set_screen_cull(float slack) { g_screen_cull_slack = slack; }
+void Interpreter::set_screen_cull(float slack) { g_screen_cull_slack = slack; update_cull_bounds(); }
 void Interpreter::set_eye_cull(float m) { g_eye_cull = m > 0.0f ? m : 0.0f; }
 void Interpreter::set_gbi(Gbi gbi) {
     impl_->gbi = gbi;
@@ -4509,7 +4584,10 @@ void Interpreter::set_hud_camera_id(uint32_t id) { impl_->hud_camera_id = id; }
 void Interpreter::set_merge_image_tiles(bool on) { impl_->image_tiles = on; }
 void Interpreter::set_screen(const ScreenGeometry& geo) {
     impl_->geo = geo;
-    g_screen_cull_x0 = geo.x0;
+    g_screen_cull_x0 = impl_->aspect_4x3 ? 0.0f : geo.x0;
+    g_cull_sw = geo.w;
+    g_cull_sh = geo.h;
+    update_cull_bounds();
     impl_->screen_w = geo.w;
     impl_->screen_h = geo.h;
     const int16_t full[4] = { 0, 0, (int16_t)geo.w, (int16_t)geo.h };
@@ -4518,6 +4596,11 @@ void Interpreter::set_screen(const ScreenGeometry& geo) {
     impl_->vp = Impl::Viewport{ { cx, -cy, 511 }, { cx, cy, 511 }, cx };
     impl_->update_vp_depth();
     impl_->inst_dirty = true;
+}
+void Interpreter::set_aspect_4x3(bool on) {
+    impl_->aspect_4x3 = on;
+    g_screen_cull_x0 = on ? 0.0f : impl_->geo.x0;
+    update_cull_bounds();
 }
 
 }   // namespace rt64_3ds

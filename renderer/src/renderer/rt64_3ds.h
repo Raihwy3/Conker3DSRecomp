@@ -423,6 +423,8 @@ struct Settings {
     int image_vignette = 0;         // 0 off, 1 low, 2 medium, 3 high
     int wide_800 = 0;               // 800x240 wide top-screen mode (disables 3D and supersampling); applied at startup
     int supersampling = 0;          // 2x vertical hardware resolve; applied at startup
+    int aspect_4x3 = 0;             // 0: widescreen (5:3), 1: centered 4:3 with black pillarboxes
+    int perf_cull = 0;              // 0: normal off-screen culling, 1: aggressive off-screen culling
     // RenderDesc::double_eyes, as the game sets it unless settings.ini says
     // otherwise (read at start; off on an Old 3DS by default).
     int gpu_double_eyes = 0;

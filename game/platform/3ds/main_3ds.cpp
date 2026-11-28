@@ -18,6 +18,7 @@ extern "C" {
 
 #include "recomp3ds.h"
 #include "recomp3ds_internal.h"
+#include "dsp_synth.h"
 #include "librecomp/rsp.hpp"
 #include "librecomp/overlays.hpp"
 #include "librecomp/game.hpp"
@@ -77,8 +78,26 @@ void conker::notices::show(const std::string& text, bool replace) {
 static SDL_Window dummy_window{};
 SDL_Window* window = &dummy_window;
 
+static std::atomic<int> g_perf_aspect_4x3{0};
+static std::atomic<int> g_perf_shadows{1};
+static std::atomic<int> g_perf_cull{0};
+static std::atomic<int> g_model_detail{1};
+
+extern "C" int conker3ds_aspect_4x3_enabled() {
+    return g_perf_aspect_4x3.load(std::memory_order_relaxed);
+}
+extern "C" int conker3ds_shadows_enabled() {
+    return g_perf_shadows.load(std::memory_order_relaxed);
+}
+extern "C" int conker3ds_perf_cull_aggressive() {
+    return g_perf_cull.load(std::memory_order_relaxed);
+}
+extern "C" int conker3ds_model_detail_mode() {
+    return conker_netplay::is_active() ? 0 : g_model_detail.load(std::memory_order_relaxed);
+}
+
 bool conker::model_detail::always_highest() {
-    return conker3ds::get("model_highest")!=0;
+    return conker3ds_model_detail_mode() == 1;
 }
 
 ultramodern::input::connected_device_info_t conker::get_connected_device_info(int controller_num) {
@@ -154,8 +173,11 @@ const char* const kTouchModes[] = { "Movement", "Look" };
 const char* const kOffOn[]={"Off","On"};
 const char* const kInvert[]={"None","X","Y","Both"};
 const char* const kResponse[]={"Smooth","Direct"};
-const char* const kDetail[]={"Original","Highest"};
+const char* const kDetail[]={"Original","Highest","Performance"};
 const char* const kCutscene[]={"Expanded","4:3"};
+const char* const kAspectNames[]={"Widescreen","4:3"};
+const char* const kCullNames[]={"Normal","Aggressive"};
+const char* const kVoiceCapNames[]={"Full (23)","Low (14)","Minimal (10)"};
 int value_camera_turn_speed=100;
 void apply_camera_turn_speed(int v){conker3ds::set("camera_turn_speed",v);}
 int value_camera_invert_turning=0;
@@ -189,7 +211,29 @@ void apply_look_gyro_invert(int v){conker3ds::set("look_gyro_invert",v);}
 int value_cutscene_4x3=0;
 void apply_cutscene_4x3(int v){conker3ds::set("cutscene_4x3",v);}
 int value_model_highest=1;
-void apply_model_highest(int v){conker3ds::set("model_highest",v);}
+void apply_model_highest(int v){conker3ds::set("model_highest",v);g_model_detail.store(v,std::memory_order_relaxed);}
+int value_perf_aspect_4x3=0;
+void apply_perf_aspect_4x3(int v){
+    const int on = v != 0 ? 1 : 0;
+    g_perf_aspect_4x3.store(on, std::memory_order_relaxed);
+    rt64_3ds::settings().aspect_4x3 = on;
+}
+int value_perf_shadows=1;
+void apply_perf_shadows(int v){
+    g_perf_shadows.store(v != 0 ? 1 : 0, std::memory_order_relaxed);
+}
+int value_perf_cull=0;
+void apply_perf_cull(int v){
+    const int on = v != 0 ? 1 : 0;
+    g_perf_cull.store(on, std::memory_order_relaxed);
+    rt64_3ds::settings().perf_cull = on;
+}
+int value_perf_audio_voices=0;
+void apply_perf_audio_voices(int v){
+    static constexpr int kCaps[] = { 23, 14, 10 };
+    const int idx = (v < 0) ? 0 : (v > 2 ? 2 : v);
+    recomp3ds::dsp_synth_set_max_voices(kCaps[idx]);
+}
 extern "C" int conker_download_texpack(PrintConsole *top, PrintConsole *bottom);
 
 int value_hd_textures=1;
@@ -390,7 +434,11 @@ const MenuOption kOptions[] = {
     {"look_gyro_response","Gyro response",0,1,&value_look_gyro_response,kResponse,apply_look_gyro_response,PageControls},
     {"look_gyro_invert","Gyro inversion",0,3,&value_look_gyro_invert,kInvert,apply_look_gyro_invert,PageControls},
     {"cutscene_4x3","Cutscene framing",0,1,&value_cutscene_4x3,kCutscene,apply_cutscene_4x3,PageGame},
-    {"model_highest","Conker detail",0,1,&value_model_highest,kDetail,apply_model_highest,PageGame},
+    {"model_highest","Model detail",0,2,&value_model_highest,kDetail,apply_model_highest,PageGame},
+    {"perf_aspect_4x3","Aspect ratio",0,1,&value_perf_aspect_4x3,kAspectNames,apply_perf_aspect_4x3,PageGame},
+    {"perf_shadows","Character shadows",0,1,&value_perf_shadows,kOffOn,apply_perf_shadows,PageGame},
+    {"perf_cull","Off-screen culling",0,1,&value_perf_cull,kCullNames,apply_perf_cull,PageGame},
+    {"perf_audio_voices","Audio voices",0,2,&value_perf_audio_voices,kVoiceCapNames,apply_perf_audio_voices,PageGame},
     {"hd_textures","HD textures",0,1,&value_hd_textures,kOffOn,apply_hd_textures,PageGame},
 };
 
@@ -465,6 +513,7 @@ void conker_on_init_3ds(uint8_t* rdram, recomp_context* ctx) {
         recomp3ds::input_set_gyro(false);
         value_model_highest = 0;
         conker3ds::set("model_highest", 0);
+        g_model_detail.store(0, std::memory_order_relaxed);
         g_skip_intro = 1;
         conker3ds::set("misc_skip_intro", 1);
         recomp3ds::input_set_connected_ports(conker_netplay::player_count());
@@ -697,10 +746,15 @@ int main(int argc, char** argv) {
     };
     recomp::Version::from_string(CONKER_LAUNCHER_VERSION, desc.project_version);
 
+    bool is_new_3ds = false;
+    APT_CheckNew3DS(&is_new_3ds);
+
     desc.rom_new3ds = recomp3ds::GameDesc::RomPlace::Stream;
     desc.rom_old3ds = recomp3ds::GameDesc::RomPlace::Stream;
     desc.rom_cache_mb = 24;
-    desc.rom_block_kb = 256;
+    // Smaller 64 KB blocks on Old 3DS give 4x more cache slots in its 8 MB cap
+    // and cut SD-card audio/asset read stalls from ~48 ms down to ~12 ms.
+    desc.rom_block_kb = is_new_3ds ? 256 : 64;
     desc.stall_frame_timeout_s = 15;
 
     desc.entry = recomp::GameEntry{
@@ -755,7 +809,9 @@ int main(int argc, char** argv) {
     desc.render.decal_window = true;
     desc.render.max_decal_bias = 0.0005f;
 
-    desc.two_cores_game_on_core0 = true;
+    // Old 3DS profile showed Core 0 (game) at ~40% while Core 1 (renderer, 85% OS cap)
+    // was pinned at 95%. Put the renderer on full Core 0 and the game on Core 1.
+    desc.two_cores_game_on_core0 = false;
     desc.two_cores_read_on_game_core = false;
     // Ordinary voices remain on the DSP. The native main-bus hook builds
     // only Conker's separate MP3 stream into the AI output channel.
@@ -789,11 +845,10 @@ int main(int argc, char** argv) {
     desc.null_renderer = true;
 #endif
 
-    bool is_new_3ds = false;
-    APT_CheckNew3DS(&is_new_3ds);
     if (!is_new_3ds) {
         value_model_highest = 0;
         conker3ds::set("model_highest", 0);
+        g_model_detail.store(0, std::memory_order_relaxed);
     }
     const int rc = recomp3ds::run(desc);
     conker_netplay::shutdown();

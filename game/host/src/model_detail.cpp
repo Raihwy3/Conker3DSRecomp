@@ -34,10 +34,33 @@ namespace {
 // object's last after this, so a changed one loads the model as the game's own would. Level 0
 // is always one of the object's models (+0x2C8, their count, is at least 1 for an object that
 // gets here: the game clamps the level to count - 1 and stops if that's below 0).
+#ifdef CONKER_3DS
+extern "C" int conker3ds_model_detail_mode();
+#endif
+
 extern "C" void conker_model_detail(uint8_t* rdram, recomp_context* ctx) {
-    if (!conker::model_detail::always_highest() || MEM_BU(0, (gpr)(int32_t)multiplayer_detail_flag) != 0) {
+    if (MEM_BU(0, (gpr)(int32_t)multiplayer_detail_flag) != 0) {
         return;
     }
+#ifdef CONKER_3DS
+    const int mode = conker3ds_model_detail_mode();
+    if (mode == 2) {
+        // Performance LOD: use at least LOD 1 only when the object has multiple LOD models (+0x2C8).
+        const gpr object = ctx->r7;
+        const uint32_t count = (uint32_t)MEM_BU(0x2C8, object);
+        if (count > 1 && (int32_t)ctx->r3 < 1) {
+            ctx->r3 = 1;
+        }
+        return;
+    }
+    if (mode != 1) {
+        return;
+    }
+#else
+    if (!conker::model_detail::always_highest()) {
+        return;
+    }
+#endif
     const gpr object = ctx->r7;
     const uint32_t index = (uint32_t)MEM_W(0x50, ctx->r29);
     const gpr models = (gpr)MEM_W(0x2C4, object);

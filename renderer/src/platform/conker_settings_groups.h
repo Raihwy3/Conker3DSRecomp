@@ -1,12 +1,12 @@
 // Conker's settings hierarchy. Saved keys and values remain in the shared runtime.
-enum ConkerSection { CRoot, CGraphics, CDisplay, CStereo, CEffects, CAppearance,
+enum ConkerSection { CRoot, CGraphics, CDisplay, CPerformance, CStereo, CEffects, CAppearance,
     CControls, CPresets, CSticks, CCamera, CAiming, CGyro, CTouch, CButtons,
     CAudio, COutput,
     CAchievements,
     CMisc, CExtras, CPhotoMode, CDiagnostics, CSaveStates, CCheats, CSectionCount };
 struct ConkerGroup { int parent; const char* title; };
 constexpr ConkerGroup kConkerGroups[CSectionCount]={
-    {-1,"Categories"},{CRoot,"Graphics"},{CGraphics,"Display"},{CGraphics,"Stereoscopic 3D"},{CGraphics,"Image effects"},{CGraphics,"Appearance"},
+    {-1,"Categories"},{CRoot,"Graphics"},{CGraphics,"Display"},{CGraphics,"Performance"},{CGraphics,"Stereoscopic 3D"},{CGraphics,"Image effects"},{CGraphics,"Appearance"},
     {CRoot,"Controls"},{CControls,"Presets"},{CControls,"Sticks"},{CControls,"Camera"},{CControls,"Aiming"},{CControls,"Gyro"},{CControls,"Touchscreen"},{CControls,"Button mapping"},
     {CRoot,"Audio"},{CAudio,"Output"},
     {CRoot,"Trophies"},
@@ -22,7 +22,9 @@ int conker_section_for(const char* key,int page) {
     if(!strncmp(key,"gyro_",5) || !strncmp(key,"look_gyro_",10))return CGyro;
     if(!strncmp(key,"aim_",4) || !strncmp(key,"look_stick_",11))return CAiming;
     if(!strncmp(key,"camera_",7))return CCamera;
-    if(!strcmp(key,"model_highest") || !strcmp(key,"cutscene_4x3") || !strcmp(key,"hd_textures"))return CDisplay;
+    if(!strcmp(key,"perf_monitor"))return CDiagnostics;
+    if(!strcmp(key,"model_highest") || !strncmp(key,"perf_",5))return CPerformance;
+    if(!strcmp(key,"cutscene_4x3") || !strcmp(key,"hd_textures"))return CDisplay;
     if(page==recomp3ds::Page3D)return CStereo;
     if(!strcmp(key,"frame_cap") || !strcmp(key,"wide_800") || !strcmp(key,"supersampling") || !strncmp(key,"brightness_",11))return CDisplay;
     if(!strcmp(key,"image_filter") || !strcmp(key,"image_bloom") || !strcmp(key,"image_vignette"))return CEffects;

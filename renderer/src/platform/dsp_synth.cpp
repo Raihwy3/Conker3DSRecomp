@@ -33,6 +33,13 @@ namespace {
 constexpr int kFirstChannel = 1;
 constexpr int kSlots = 23;
 int g_slots = kSlots;                   // kSlots less SynthDesc::reserve_channels
+volatile int g_max_voices = kSlots;     // runtime cap from Performance -> Audio voices
+inline int active_slots() {
+    int m = g_max_voices;
+    if (m < 1) m = 1;
+    if (m > g_slots) m = g_slots;
+    return m;
+}
 constexpr int kBufs = 3;
 constexpr uint32_t kBufFrames = 1024;               // samples a buffer, at the sample's own rate
 constexpr double kDspRate = 268111856.0 / 8192.0;   // ndsp's output rate (32728.5 Hz)
@@ -393,18 +400,21 @@ void feed(Voice& v) {
 }
 
 Voice* find_voice(uint32_t key, bool create) {
-    for (Voice& v : g_voices) if (v.key == key) return &v;
+    const int lim = active_slots();
+    for (int s = 0; s < lim; s++) if (g_voices[s].key == key) return &g_voices[s];
     if (!create) return nullptr;
     Voice* pick = nullptr;
-    for (Voice& v : g_voices) if (v.ch >= 0 && v.key == 0) { pick = &v; break; }
+    for (int s = 0; s < lim; s++) if (g_voices[s].ch >= 0 && g_voices[s].key == 0) { pick = &g_voices[s]; break; }
     // More voices than channels: the least recently used, a silent one first.
     for (int pass = 0; pass < 2 && pick == nullptr; pass++) {
-        for (Voice& v : g_voices) {
+        for (int s = 0; s < lim; s++) {
+            Voice& v = g_voices[s];
             if (v.ch < 0) continue;             // a channel reserved for the game
             if (pass == 0 && v.playing) continue;
             if (pick == nullptr || v.last_used < pick->last_used) pick = &v;
         }
     }
+    if (pick == nullptr) return nullptr;
     if (pick->key != 0) stop_channel(*pick);
     const int ch = pick->ch;
     int16_t* mem[kBufs];
@@ -486,6 +496,13 @@ void synth_thread(void*) {
             LightLock_Lock(&g_lock);
             g_events.clear();
             LightLock_Unlock(&g_lock);
+        }
+        const int lim = active_slots();
+        for (int s = lim; s < g_slots; s++) {
+            if (g_voices[s].playing || g_voices[s].key != 0) {
+                stop_channel(g_voices[s]);
+                g_voices[s].key = 0;
+            }
         }
         recomp3ds::dsp_reverb_process();
         const uint32_t gen = recomp3ds::dsp_reverb_generation();
@@ -919,6 +936,12 @@ bool recomp3ds::dsp_synth_init(const SynthDesc& desc) {
     g_ready = true;
     fprintf(stderr, "dsp-synth: ready (%d channels, decoding on core %d)\n", g_slots, core);
     return true;
+}
+
+void recomp3ds::dsp_synth_set_max_voices(int max_voices) {
+    if (max_voices < 1) max_voices = 1;
+    if (max_voices > kSlots) max_voices = kSlots;
+    g_max_voices = max_voices;
 }
 
 void recomp3ds::dsp_synth_set_enabled(bool on) {

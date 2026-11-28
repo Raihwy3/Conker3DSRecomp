@@ -134,6 +134,7 @@ public:
     // Where the game's frame sits on the top screen (RenderDesc::vi_width
     // and vi_height): origins, stretching, clipping and frame copies follow it.
     void set_screen(const ScreenGeometry& geo);
+    void set_aspect_4x3(bool on);
     // RenderDesc::fix_rect_lr and merge_rect_slices (rectangle edges and
     // widescreen detection as the desktop fork has them; both off by default).
     void set_fix_rect_lr(bool on);

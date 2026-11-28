@@ -39,6 +39,7 @@
 #include "conker.hpp"
 #ifdef CONKER_3DS
 #include "rt64_3ds.h"
+extern "C" int conker3ds_shadows_enabled();
 #endif
 
 namespace {
@@ -144,6 +145,9 @@ extern "C" void conker_shadow_matrix_group_begin(uint8_t* rdram, recomp_context*
     gpr dl = ctx->r4;
     shadow_index = shadow;
     shadow_dl_start = dl;
+#ifdef CONKER_3DS
+    if (!conker3ds_shadows_enabled()) return;
+#endif
     if (interp_groups_active()) {
         put_group(rdram, dl, 0x53480000u | shadow, shadow_group_params);
         ctx->r4 = dl;
@@ -154,6 +158,12 @@ extern "C" void conker_shadow_matrix_group_begin(uint8_t* rdram, recomp_context*
 // drawn in this one either (see the top): handing back where its commands started drops
 // everything it wrote, the group's commands too.
 extern "C" void conker_shadow_matrix_group_end(uint8_t* rdram, recomp_context* ctx) {
+#ifdef CONKER_3DS
+    if (!conker3ds_shadows_enabled()) {
+        ctx->r2 = shadow_dl_start;
+        return;
+    }
+#endif
     const auto last = shadow_last_drawn.find(shadow_index);
     const bool back_after_gap = last == shadow_last_drawn.end() || game_frames - last->second > 1;
     shadow_last_drawn[shadow_index] = game_frames;

@@ -19,6 +19,9 @@
 #include "ultramodern/config.hpp"
 
 #include "conker.hpp"
+#if defined(__arm__) && !defined(CONKER_RT64)
+extern "C" int conker3ds_perf_cull_aggressive();
+#endif
 
 #if defined(CONKER_RT64)
 namespace RT64 {
@@ -85,7 +88,7 @@ namespace {
     // the window, to tell whether a missing piece is theirs.
     float cull_extra() {
 #if defined(__arm__) && !defined(CONKER_RT64)
-        return 1.65f;
+        return conker3ds_perf_cull_aggressive() ? 1.12f : 1.65f;
 #else
         static const float extra = [] {
             const char* value = SDL_getenv("CONKER_CULL_EXTRA");
@@ -94,6 +97,12 @@ namespace {
         return extra;
 #endif
     }
+
+#if defined(__arm__) && !defined(CONKER_RT64)
+    float cull_extra_y() {
+        return conker3ds_perf_cull_aggressive() ? 1.10f : 1.45f;
+    }
+#endif
 
     // TEMP-DEBUG: CONKER_NO_CULL_WIDEN leaves the frustum and cull scale at 4:3.
     bool no_cull_widen() {
@@ -608,7 +617,7 @@ extern "C" void conker_widen_frustum(uint8_t* rdram, recomp_context* ctx) {
     write_float(rdram, camera, 0x9C, -s);
 #if defined(__arm__) && !defined(CONKER_RT64)
     const float half_y = read_float(rdram, camera, 0x78) * 0.5f * degrees_to_radians;
-    const float wide_half_y = std::min(std::atan(std::tan(half_y) * 1.45f), 1.45f);
+    const float wide_half_y = std::min(std::atan(std::tan(half_y) * cull_extra_y()), 1.45f);
     const float cy = std::cos(wide_half_y);
     const float sy = std::sin(wide_half_y);
     const float sz_top = std::copysign(sy, read_float(rdram, camera, 0xA8));
@@ -657,7 +666,7 @@ extern "C" void conker_widen_cull_scale(uint8_t* rdram, recomp_context* ctx) {
     write_float(rdram, cull_scale_x, 0, read_float(rdram, cull_scale_x, 0) / (ratio * cull_extra()));
 #if defined(__arm__) && !defined(CONKER_RT64)
     // Also give vertical cullScaleY a margin so skybox cells at top/bottom edges don't pop out.
-    write_float(rdram, cull_scale_x, 4, read_float(rdram, cull_scale_x, 4) / 1.45f);
+    write_float(rdram, cull_scale_x, 4, read_float(rdram, cull_scale_x, 4) / cull_extra_y());
 #endif
 }
 

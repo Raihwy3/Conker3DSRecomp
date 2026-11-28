@@ -7,8 +7,10 @@
 
 struct SDL_Window {};
 
+extern "C" int conker3ds_aspect_4x3_enabled();
+
 inline void SDL_GetWindowSize(SDL_Window*, int* w, int* h) {
-    if (w) *w = 400;
+    if (w) *w = conker3ds_aspect_4x3_enabled() ? 320 : 400;
     if (h) *h = 240;
 }
 

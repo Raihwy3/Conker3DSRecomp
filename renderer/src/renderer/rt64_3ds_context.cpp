@@ -603,11 +603,13 @@ public:
         // world's shift is sep * 200 * (conv / w - 1) px, so twice covers
         // what is nearer than half the convergence distance), in fractions
         // of the frame's width.
+        interp_.set_aspect_4x3(rt64_3ds::settings().aspect_4x3 != 0);
         if (screen_cull_base_ >= 0.0f) {
             const rt64_3ds::Settings& st = rt64_3ds::settings();
             const float sep_px = (float)st.sep_slider * 0.002f * slider_ * st.slider_gain * rt64_3ds::kPxPerNdc;
             const float eyes = geo_.scale_x > 0.0f && geo_.w > 0 ? 2.0f * sep_px / (geo_.scale_x * (float)geo_.w) : 0.0f;
-            interp_.set_screen_cull(std::max(screen_cull_base_, eyes));
+            const float base = st.perf_cull != 0 ? 0.02f : screen_cull_base_;
+            interp_.set_screen_cull(std::max(base, eyes));
         }
         else interp_.set_screen_cull(-1.0f);
         // The face cull's reach for the eyes (Interpreter::set_eye_cull):
@@ -3053,7 +3055,7 @@ private:
     bool fill_clear_ = false;
     uint32_t fill_cleared_ = 0;                  // frames that took it, this report
     int leading_fill(const rt64_3ds::StereoFrame& sf, u32* value) const {
-        if (frame_.frame_sample_last >= 0) return -1;     // frames copying themselves draw in runs: as they are
+        if (frame_.frame_sample_last >= 0 || rt64_3ds::settings().aspect_4x3 != 0) return -1;     // frames copying themselves or 4:3 pillarboxes: keep black clear
         for (size_t i = 0; i < frame_.draws.size(); i++) {
             const rt64_3ds::DrawRecord& d = frame_.draws[i];
             if (d.rtt >= 0 || d.screen != 0) continue;    // an off-screen image's or the touch screen's: another target
@@ -3552,11 +3554,19 @@ private:
         }
         int x0 = (int)lroundf(geo_.screen_x((float)d.scissor[0])), y0 = (int)lroundf(geo_.screen_y((float)d.scissor[1]));
         int x1 = (int)lroundf(geo_.screen_x((float)d.scissor[2])), y1 = (int)lroundf(geo_.screen_y((float)d.scissor[3]));
-        if (no_scissor) { x0 = 0; y0 = 0; x1 = 400; y1 = 240; }
-        // The original game's own full-width scissor is stretched to the wide
-        // screen: the patched projection already fills it.
-        if (d.scissor[0] <= 0) x0 = 0;
-        if (d.scissor[2] >= geo_.w) x1 = 400;
+        if (rt64_3ds::settings().aspect_4x3 != 0) {
+            const int min_x = (int)lroundf(geo_.screen_x(0.0f));
+            const int max_x = (int)lroundf(geo_.screen_x((float)geo_.w));
+            if (no_scissor) { x0 = min_x; y0 = 0; x1 = max_x; y1 = 240; }
+            if (x0 < min_x) x0 = min_x;
+            if (x1 > max_x) x1 = max_x;
+        } else {
+            if (no_scissor) { x0 = 0; y0 = 0; x1 = 400; y1 = 240; }
+            // The original game's own full-width scissor is stretched to the wide
+            // screen: the patched projection already fills it.
+            if (d.scissor[0] <= 0) x0 = 0;
+            if (d.scissor[2] >= geo_.w) x1 = 400;
+        }
         if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > 400) x1 = 400; if (y1 > 240) y1 = 240;
         // Mtx_OrthoTilt maps screen y = 0 to framebuffer x = 240 and the
         // screen's left edge to framebuffer y = 400: both axes run backwards.
