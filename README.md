@@ -2,7 +2,7 @@
 
 A work-in-progress Nintendo 3DS port of [CBFD-Recompiled](https://github.com/sciaschi/CBFD-Recompiled), using [rt64-3ds](https://github.com/oneup03/rt64-3ds) and N64ModernRuntime.
 
-The port includes stereoscopic 3D, widescreen and 60 fps interpolated presentation, graphics filters, HD texture pack support, DSP audio, 2–4 player local wireless multiplayer, camera/gyro/button options, a touchscreen bottom-screen interface, local achievements, save states, cheats and photo mode. Performance and stability still need work. Later chapters have not been fully tested. A small animated tail on the lower-left of the top screen indicates game-save writes.
+Performance and stability still need work. Later chapters have not been fully tested. A small animated tail on the lower-left of the top screen indicates game-save writes.
 
 ## Features
 
