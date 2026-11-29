@@ -2,7 +2,30 @@
 
 A work-in-progress Nintendo 3DS port of [CBFD-Recompiled](https://github.com/sciaschi/CBFD-Recompiled), using [rt64-3ds](https://github.com/oneup03/rt64-3ds) and N64ModernRuntime.
 
-Includes stereoscopic 3D, interpolated presentation, graphics filters, DSP audio, camera and gyro options, and a touchscreen bottom-screen interface. Performance and stability still need work. Later chapters have not been fully tested. A small animated tail on the lower-left of the top screen indicates game-save writes.
+The port includes stereoscopic 3D, widescreen and 60 fps interpolated presentation, graphics filters, HD texture pack support, DSP audio, 2–4 player local wireless multiplayer, camera/gyro/button options, a touchscreen bottom-screen interface, local achievements, save states, cheats and photo mode. Performance and stability still need work. Later chapters have not been fully tested. A small animated tail on the lower-left of the top screen indicates game-save writes.
+
+## Features
+
+- **Wireless multiplayer** — 2–4 player local wireless with a host/join lobby; each console renders only its own player's view fullscreen; per-player HUD, pause menu and death effect; custom crosshairs; synchronised gameplay and audio; host-disconnect recovery; Old/New 3DS cross-play.
+- **Stereoscopic 3D and widescreen** — depth, convergence, auto-convergence, comfort target, HUD depth, crosshair and ghost reduction; widescreen with optional centred 4:3 and cutscene framing.
+- **Frame rate and image quality** — Game/30 fps/60 fps interpolated modes, screen filters, bloom, vignette, 2× supersampling and HighRes wide mode.
+- **HD textures and performance options** — HD texture packs, model detail (Original/Highest/Performance), character shadows, off-screen culling (Normal/Aggressive) and aspect ratio.
+- **Audio** — DSP audio with NDSP/OpenDSP backends, OpenDSP reverb, separate music/SFX/voice volumes and audio voice count.
+- **Controls and camera** — presets (Custom/Classic/Dual-stick/Touch look/Old 3DS), full button mapping, deadzones, free-orbit/over-shoulder camera, field of view, gyro aiming, eight reticle options and touchscreen movement/look.
+- **Touchscreen UI** — health, money, lives, chapter text, animated tails, seven backgrounds, options button and a full settings menu.
+- **Achievements and saves** — 37 local achievements, nine save-state slots, and reset options.
+- **Cheats and photo mode** — Invincible, Infinite lives, Max cash, Unlock chapters; photo mode with free camera, screenshots and a configurable shortcut.
+- **Quality of life** — skip intro, Hold-B cutscene skip, loading indicator, animated tail autosave indicator and Hold SELECT screenshot.
+- **Old 3DS / Old 2DS** — reduced graphics profile, 30 fps cap, bloom off and animated tails off by default.
+- **New 3DS** — full graphics profile, HD textures, stereoscopic 3D and 60 fps interpolation.
+
+See [docs/FEATURES.md](docs/FEATURES.md) for the full feature list.
+
+## Screenshots
+
+![Two Azahar instances connected over 3DS local wireless in a 2-player MP WAR match](docs/images/wireless-multiplayer-azahar.png)
+
+*Two Azahar instances connected over 3DS local wireless. Each instance renders only its own player's view fullscreen.*
 
 ## Install
 
@@ -14,9 +37,11 @@ The Uncensored ROM can also be placed there as `CBFDUncensored.z64`. The launche
 
 For translations, place `CBFDfr.z64` (French), `CBFDes.z64` (Spanish), `CBFDptbr.z64` (Brazilian Portuguese), `CBFDru.z64` (Russian) or `CBFDde.z64` (German) in the same folder, then choose **Translations** at startup.
 
-The launcher uses Conker’s ROM-derived font and pub-floor background for version selection and update screens. The Translations entry lists ES, FR, PTBR, RU and DE.
+For **wireless multiplayer**, press **Y: WIRELESS** on the Select Version screen, then Host or Join. Every console must use the same ROM.
 
-No ROM or extracted game artwork, music or textures is supplied in this source repository. The interface reads its game artwork from your ROM. The public launcher icon is an original monogram.
+For **HD textures**, press **X: HD** on the Select Version screen to download the latest HD texture pack, then toggle **HD textures** under Graphics → Display. The texture pack is not included in this source repository.
+
+No ROM or extracted game artwork, music or textures is supplied in this source repository. The interface reads its game artwork from your ROM.
 
 ## Build and updates
 
