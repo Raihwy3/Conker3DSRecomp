@@ -219,8 +219,6 @@ void netplay_read_data_callback(ultramodern::input::Pad* pads, int max_controlle
     u64 wait_start = now_ms();
     u64 last_resend = wait_start;
     const u64 timeout_ms = g_sess.engine.peer_wait_timeout_ms();
-    const bool startup = g_sess.engine.awaiting_startup_input();
-    u64 last_wait_report = wait_start;
 
     while (!g_sess.engine.ready_to_advance()) {
         poll_game_packets();
@@ -232,21 +230,6 @@ void netplay_read_data_callback(ultramodern::input::Pad* pads, int max_controlle
             const size_t rlen = encode_inputs(retry, raw, sizeof(raw));
             send_packet(dst, raw, rlen);
             last_resend = now;
-        }
-        if (now - last_wait_report >= 5000) {
-            const uint8_t missing = g_sess.engine.missing_mask();
-            char note[64];
-            int waiting_player = 0;
-            while (waiting_player < kMaxPlayers && !(missing & (1u << waiting_player))) ++waiting_player;
-            std::snprintf(note, sizeof(note), "%s: waiting for Player %d (%lus)",
-                          startup ? "Wireless startup" : "Wireless", waiting_player + 1,
-                          (unsigned long)((now - wait_start) / 1000));
-            recomp3ds::screen_conker_set_subnote(note);
-            std::fprintf(stderr, "netplay: %s wait local=%d read=%lu missing=%02x elapsed=%lums budget=%lums\n",
-                         startup ? "startup" : "game", g_sess.local_port + 1,
-                         (unsigned long)g_sess.engine.current_read(), (unsigned)missing,
-                         (unsigned long)(now - wait_start), (unsigned long)timeout_ms);
-            last_wait_report = now;
         }
         if (now - wait_start >= timeout_ms) {
             const uint8_t missing = g_sess.engine.missing_mask();
@@ -274,13 +257,6 @@ void netplay_read_data_callback(ultramodern::input::Pad* pads, int max_controlle
 
     Pad synced[kMaxPlayers]{};
     if (g_sess.engine.pop_frame(synced)) {
-        if (startup && !g_sess.engine.awaiting_startup_input() &&
-            g_sess.engine.active_mask() == (1u << g_sess.player_count) - 1u) {
-            std::fprintf(stderr, "netplay: first remote input consumed local=%d read=%lu after %lums; normal peer timeout restored\n",
-                         g_sess.local_port + 1, (unsigned long)(g_sess.engine.current_read() - 1),
-                         (unsigned long)(now_ms() - wait_start));
-        }
-        if (last_wait_report != wait_start) recomp3ds::screen_conker_set_subnote("");
         const int count = std::min(max_controllers, kMaxPlayers);
         for (int i = 0; i < count; ++i) {
             pads[i].button = synced[i].button;

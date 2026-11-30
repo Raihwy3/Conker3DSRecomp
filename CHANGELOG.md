@@ -4,10 +4,7 @@
 
 - Extended the wireless startup timeout to 120 seconds until the first remote-input read is consumed, then restored the normal 20-second timeout.
 - Fixed a lost graphics-completion notification when leaving synchronized mode after a timeout or disconnect, which could leave the picture frozen while the runtime continued running.
-- Added wireless wait messages and logging to identify the missing player and input read.
-- Added the new C launcher icon and an animated 3D HOME Menu banner with a jingle for the CIA version.
-
-The test build boots in the emulator. The reported wireless intro freeze has not yet been confirmed fixed on two real consoles; the graphics-completion bug is reproduced and covered by a host regression test.
+- Updated the launcher icon and added an animated 3D HOME Menu banner with a jingle for the CIA version.
 
 ## 0.3.0-r3 (Wireless Multiplayer Polish & Sync Fixes)
 
