@@ -145,10 +145,60 @@ static void test_peer_disconnect() {
     assert(out[1] == Pad{});
 }
 
+static void test_slow_boot_timeout() {
+    for (const int fast_port : {0, 1}) for (const int delay : {0, 3, 8}) {
+        LockstepEngine host, client;
+        host.start(fast_port, 2, delay);
+        client.start(1 - fast_port, 2, delay);
+        Pad pads[kMaxPlayers]{};
+        std::vector<InputsPacket> queued;
+        // The faster console consumes the neutral delay slots while the
+        // other is still loading; none must switch to the gameplay timeout.
+        for (int read = 0; read < delay; ++read) {
+            queued.push_back(host.push_local_input(Pad{}));
+            assert(host.awaiting_startup_input());
+            assert(host.peer_wait_timeout_ms() == 120000);
+            assert(host.pop_frame(pads));
+        }
+        queued.push_back(host.push_local_input(Pad{}));
+        assert(!host.ready_to_advance());
+        assert(host.missing_mask() == (1u << (1 - fast_port)));
+        assert(host.awaiting_startup_input());
+        // An Old 3DS taking 35 s to boot must not be dropped at 20 s.
+        assert(35000 < host.peer_wait_timeout_ms());
+        assert(120000 == host.peer_wait_timeout_ms());
+        // Late peer arrives. Exchange the actual redundant packets and
+        // consume the first remote read on both, with equal controller data.
+        for (const auto& packet : queued) client.on_remote_inputs(packet);
+        for (int read = 0; read <= delay; ++read) {
+            client.push_local_input(Pad{});
+            client.on_remote_inputs(host.build_local_packet());
+            host.on_remote_inputs(client.build_local_packet());
+            assert(client.pop_frame(pads));
+        }
+        assert(host.pop_frame(pads));
+        assert(!host.awaiting_startup_input());
+        assert(!client.awaiting_startup_input());
+        assert(host.peer_wait_timeout_ms() == 20000);
+        assert(client.peer_wait_timeout_ms() == 20000);
+        // A later lost packet doesn't re-enable the startup grace period.
+        host.push_local_input(Pad{});
+        while (host.pop_frame(pads)) host.push_local_input(Pad{});
+        assert(!host.awaiting_startup_input());
+        assert(host.peer_wait_timeout_ms() == 20000);
+        host.stop();
+        assert(!host.awaiting_startup_input());
+        host.start(fast_port, 2, delay);
+        assert(host.awaiting_startup_input());
+        assert(host.peer_wait_timeout_ms() == 120000);
+    }
+}
+
 int main() {
     test_packet_roundtrip();
     test_lockstep_4p_with_packet_loss();
     test_peer_disconnect();
-    std::printf("PASS netplay: packet roundtrip, 4-player lockstep with 25%% packet loss, disconnect recovery\n");
+    test_slow_boot_timeout();
+    std::printf("PASS netplay: packet roundtrip, 4-player lockstep with 25%% packet loss, disconnect recovery, slow boot across delay 0/3/8 and normal timeout restoration\n");
     return 0;
 }

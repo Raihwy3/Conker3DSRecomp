@@ -44,7 +44,7 @@ def validate(cia,elf,smdh,banner,expected_version):
     return {'title_id':f'{TITLE_ID:016X}','sha256':hashlib.sha256(raw).hexdigest(),'bytes':len(raw),'payload_matches_elf':True,'romfs_bundled':False,'console_tested':False,'installed_title_version':installed_version}
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--makerom');p.add_argument('--bannertool');a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--makerom');p.add_argument('--bannertool');p.add_argument('--jingle',type=Path,default=ROOT/'.local/cia/jingle.wav');a=p.parse_args()
     makerom=tool('makerom',a.makerom);bannertool=tool('bannertool',a.bannertool)
     audit();build=ROOT/'.local/workspace/build-3ds';elf=build/'ConkerRecomp';smdh=build/'ConkerRecomp.smdh'
     if not elf.exists() or not smdh.exists():raise SystemExit('Build with tools/build.py first.')
@@ -57,14 +57,18 @@ def main():
     assert ('"'+tag+'"') in (build/'update_config.h').read_text()
     version=tag[1:].split('-')[0];major,minor,micro=map(int,version.split('.'))
     out=ROOT/'.local/cia';out.mkdir(parents=True,exist_ok=True)
-    from PIL import Image,ImageDraw,ImageFont
-    image=Image.new('RGB',(256,128),(30,22,12));draw=ImageDraw.Draw(image)
-    draw.rounded_rectangle((4,4,251,123),radius=10,outline=(185,139,58),width=2)
-    icon=Image.open(ROOT/'game/platform/3ds/icon.png').convert('RGBA');icon=icon.resize((64,64),Image.Resampling.NEAREST);image.paste(icon,(96,11),icon)
-    font=ImageFont.truetype('DejaVuSans.ttf',16)
-    draw.text((128,82),'CONKER: 3DS RECOMP',font=font,fill=(244,214,151),anchor='mt');image.save(out/'banner.png')
-    with wave.open(str(out/'silence.wav'),'wb') as f:f.setparams((1,2,32000,0,'NONE','not compressed'));f.writeframes(bytes(6400))
-    banner=out/'banner.bnr';run([bannertool,'makebanner','-i',out/'banner.png','-a',out/'silence.wav','-o',banner])
+    banner_cgfx=ROOT/'game/platform/3ds/cia/banner.cgfx'
+    cgfx=banner_cgfx.read_bytes()
+    if cgfx[:4]!=b'CGFX' or b'CANM' not in cgfx or len(cgfx)>0x80000:
+        raise SystemExit('Expected the animated 3D banner CGFX under 512 KiB.')
+    jingle=a.jingle.resolve()
+    if not jingle.is_file():raise SystemExit('Supply your banner sound with --jingle /path/to/conkermen.wav')
+    with wave.open(str(jingle),'rb') as sound:
+        if sound.getsampwidth()!=2 or sound.getnchannels() not in (1,2) or sound.getcomptype()!='NONE':
+            raise SystemExit('Banner jingle must be a mono/stereo 16-bit PCM WAV.')
+        if sound.getnframes()/sound.getframerate()>10:
+            raise SystemExit('Banner jingle must be no longer than 10 seconds.')
+    banner=out/'banner.bnr';run([bannertool,'makebanner','-ci',banner_cgfx,'-a',jingle,'-o',banner])
     dest=ROOT/'.local/releases'/('conker-3ds-recomp-'+tag+'.cia');dest.parent.mkdir(exist_ok=True)
     run([makerom,'-f','cia','-o',dest,'-elf',elf,'-rsf',ROOT/'game/platform/3ds/cia/launcher.rsf','-icon',smdh,'-banner',banner,'-exefslogo','-target','t','-ver',(major<<10)|(minor<<4)|micro])
     report=validate(dest,elf,smdh,banner,version);report['version']=version;report['release_tag']=tag

@@ -22,7 +22,7 @@ python3 tools/build_cia.py --makerom /path/to/makerom --bannertool /path/to/bann
 
 You can omit the tool arguments when both tools are on PATH. `MAKEROM` and `BANNERTOOL` environment variables also work.
 
-The output is `.local/releases/conker-3ds-recomp-v<version>.cia`. The script checks the executable matches the source snapshot, validates the application ID and ExeFS hashes, compares the code with the ELF, and rejects bundled RomFS data. The HOME Menu banner uses the existing custom launcher icon. The makerom Homebrew logo licence is in `licenses/makerom-homebrew-logo.txt`.
+The output is `.local/releases/conker-3ds-recomp-v<version>.cia`. The script checks the executable matches the source snapshot, validates the application ID and ExeFS hashes, compares the code with the ELF, and rejects bundled RomFS data. The HOME Menu banner uses an animated, extruded C model. Supply the banner sound with `--jingle /path/to/conkermen.wav`, or place it at `.local/cia/jingle.wav`. The supplied sound is kept out of the public source archive; it is embedded in the built CIA. The makerom Homebrew logo licence is in `licenses/makerom-homebrew-logo.txt`.
 
 Upload the raw CIA beside the install ZIP and matching source ZIP under the same release tag. Do not name a ZIP of the CIA like the Homebrew Launcher install ZIP: the latter must contain the `.3dsx` and `.smdh` pair.
 

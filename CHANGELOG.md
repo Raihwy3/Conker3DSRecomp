@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.2
+
+- Extended the wireless startup timeout to 120 seconds until the first remote-input read is consumed, then restored the normal 20-second timeout.
+- Fixed a lost graphics-completion notification when leaving synchronized mode after a timeout or disconnect, which could leave the picture frozen while the runtime continued running.
+- Added wireless wait messages and logging to identify the missing player and input read.
+- Added the new C launcher icon and an animated 3D HOME Menu banner with a jingle for the CIA version.
+
+The test build boots in the emulator. The reported wireless intro freeze has not yet been confirmed fixed on two real consoles; the graphics-completion bug is reproduced and covered by a host regression test.
+
 ## 0.3.0-r3 (Wireless Multiplayer Polish & Sync Fixes)
 
 - Fixed Old 3DS + New 3DS wireless multiplayer desyncs (resolved `osGetTime()` symbol collision with `ultramodern`'s virtual clock, fixed `timer_thread` stealing virtual timers on startup, matched Old/New 3DS settings during wireless play, disabled local-only cheats/photo mode/cutscene skip in wireless play, and raised peer timeout to 20 s).

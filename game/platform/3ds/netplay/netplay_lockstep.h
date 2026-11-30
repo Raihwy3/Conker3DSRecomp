@@ -43,6 +43,16 @@ public:
     uint32_t current_read() const { return current_read_; }
     uint8_t active_mask() const { return active_mask_; }
 
+    // Reads before input_delay are prefilled locally, so the first callback
+    // does not prove that another console has finished booting. Keep the boot
+    // allowance until a read containing actual remote input has been consumed.
+    bool awaiting_startup_input() const {
+        return active_ && current_read_ <= (uint32_t)input_delay_;
+    }
+    uint64_t peer_wait_timeout_ms() const {
+        return awaiting_startup_input() ? 120000u : 20000u;
+    }
+
     // Record local input for the upcoming read (`current_read + input_delay`)
     // and build the redundant sliding-window InputsPacket to broadcast.
     InputsPacket push_local_input(const Pad& local_pad) {

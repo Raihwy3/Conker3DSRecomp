@@ -93,7 +93,7 @@ set(CONKER_DESCRIPTION "A recompilation of Conker for Nintendo 3DS")
 add_3dsx(ConkerRecomp
     TITLE "${CONKER_TITLE}"
     DESCRIPTION "${CONKER_DESCRIPTION}"
-    ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.png"
+    ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon-c-logo.png"
 )
 
 # HTTPS/ZIP dependencies come from devkitPro portlibs, never from a ROM.

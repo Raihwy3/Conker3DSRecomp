@@ -15,3 +15,11 @@
 - **Steveice10 / carstene1ns** — bannertool.
 
 The vendored dependencies retain their authors’ notices. This is an unofficial project and is not affiliated with Rare, Nintendo or Microsoft.
+
+HOME Menu banner
+
+The original extruded C banner uses the 3D banner generation work from
+ThieviusCTR and Floogle's MIT-licensed pycgfx converter.
+https://github.com/Raihwy3/ThieviusCTR
+https://github.com/skyfloogle/pycgfx
+The converter notice is included in licenses/pycgfx-MIT.txt.

@@ -56,9 +56,17 @@ void ultramodern::timeline::enable(bool fast_) {
 }
 
 void ultramodern::timeline::disable() {
-    if (!deterministic.exchange(false)) {
+    if (!deterministic.load(std::memory_order_acquire)) {
         return;
     }
+    // A completed list increments gfx_tasks_finished in deterministic mode;
+    // its DP notification is deferred until dp_deliver at the next virtual
+    // VI. A peer timeout can leave that notification pending. The real-time
+    // VI loop never drains it, stranding the game's graphics scheduler while
+    // timer/VI/audio threads keep running. Drain before changing modes: a
+    // still-drawing list must also finish under the same completion policy.
+    ultramodern::timeline_parts::dp_deliver();
+    deterministic.store(false, std::memory_order_release);
     ultramodern::timeline_parts::clock_disable();
     ultramodern::timeline_parts::vi_release();
 }
