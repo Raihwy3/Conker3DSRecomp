@@ -66,8 +66,10 @@ def main():
     with wave.open(str(jingle),'rb') as sound:
         if sound.getsampwidth()!=2 or sound.getnchannels() not in (1,2) or sound.getcomptype()!='NONE':
             raise SystemExit('Banner jingle must be a mono/stereo 16-bit PCM WAV.')
-        if sound.getnframes()/sound.getframerate()>10:
-            raise SystemExit('Banner jingle must be no longer than 10 seconds.')
+        if sound.getnframes()/sound.getframerate()>3.0:
+            raise SystemExit('Banner jingle must be 3.0 seconds or shorter for the 3DS HOME Menu.')
+        if sound.getnframes()*sound.getnchannels()*2>196608:
+            raise SystemExit('Banner jingle PCM data must be <= 192 KiB for the 3DS HOME Menu.')
     banner=out/'banner.bnr';run([bannertool,'makebanner','-ci',banner_cgfx,'-a',jingle,'-o',banner])
     dest=ROOT/'.local/releases'/('conker-3ds-recomp-'+tag+'.cia');dest.parent.mkdir(exist_ok=True)
     run([makerom,'-f','cia','-o',dest,'-elf',elf,'-rsf',ROOT/'game/platform/3ds/cia/launcher.rsf','-icon',smdh,'-banner',banner,'-exefslogo','-target','t','-ver',(major<<10)|(minor<<4)|micro])

@@ -212,7 +212,9 @@ void recomp3ds::rom_stream_install(size_t cache_bytes, size_t block_bytes) {
     bool is_new_3ds = false;
     APT_CheckNew3DS(&is_new_3ds);
     g_reader = is_new_3ds ? threadCreate(reader_thread, nullptr, 16 * 1024, 0x38, 3, false) : nullptr;
-    if (g_reader == nullptr) g_reader = threadCreate(reader_thread, nullptr, 16 * 1024, is_new_3ds ? 0x38 : 0x22, -2, false);
+    // When core 3 is unavailable (e.g. CIA builds on New 3DS, or Old 3DS), run above the
+    // game and renderer threads so read-ahead is never starved during level loads.
+    if (g_reader == nullptr) g_reader = threadCreate(reader_thread, nullptr, 16 * 1024, 0x22, -2, false);
     fprintf(stderr, "recomp3ds: ROM stream: read-ahead thread %s\n", g_reader != nullptr ? "up" : "not created");
     recomp::set_rom_stream(&g_stream);
 }

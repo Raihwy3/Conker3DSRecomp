@@ -752,9 +752,8 @@ int main(int argc, char** argv) {
     desc.rom_new3ds = recomp3ds::GameDesc::RomPlace::Stream;
     desc.rom_old3ds = recomp3ds::GameDesc::RomPlace::Stream;
     desc.rom_cache_mb = 24;
-    // Smaller 64 KB blocks on Old 3DS give 4x more cache slots in its 8 MB cap
-    // and cut SD-card audio/asset read stalls from ~48 ms down to ~12 ms.
-    desc.rom_block_kb = is_new_3ds ? 256 : 64;
+    // 128 KB blocks on Old 3DS balance sequential level-load throughput against per-miss latency.
+    desc.rom_block_kb = is_new_3ds ? 256 : 128;
     desc.stall_frame_timeout_s = 15;
 
     desc.entry = recomp::GameEntry{
