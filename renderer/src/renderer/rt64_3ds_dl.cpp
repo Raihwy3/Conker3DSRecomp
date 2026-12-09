@@ -906,6 +906,7 @@ struct Interpreter::Impl {
     float cbfd_ldir[12][3]{};
     float cbfd_lk[2][3]{};
     uint16_t cbfd_ldir_mask = 0;
+    uint16_t cbfd_point_mask = 0, cbfd_direction_mask = 0;
     bool cbfd_lk_valid = false;
     float cbfd_coord_mod[20]{};
     bool aspect_4x3 = false;
@@ -1870,6 +1871,16 @@ struct Interpreter::Impl {
             if (ldir_dirty) {
                 cbfd_ldir_mask = 0;
                 cbfd_lk_valid = false;
+                // Conker keeps unused/black light slots in its light count.
+                // They cannot affect a vertex. Resolve those slots once per
+                // light/modelview change rather than per loaded vertex.
+                cbfd_point_mask = cbfd_direction_mask = 0;
+                for (int l = 0; l < cbfd_nl; ++l) {
+                    const CbfdLight& L = cbfd_lights[l];
+                    if (L.r == 0.0f && L.g == 0.0f && L.b == 0.0f) continue;
+                    if (l == cbfd_nl - 1) cbfd_direction_mask |= (uint16_t)(1u << l);
+                    else if (L.ca_scaled > 0.0f) cbfd_point_mask |= (uint16_t)(1u << l);
+                }
                 ldir_dirty = false;
             }
             const Mtx& mv = light_mv();
@@ -1877,7 +1888,8 @@ struct Interpreter::Impl {
                 const int lo_l = cbfd_point_lit ? 0 : (cbfd_nl - 1);
                 for (int l = lo_l; l < cbfd_nl; l++) {
                     const uint16_t bit = (uint16_t)(1u << l);
-                    if (cbfd_ldir_mask & bit) continue;
+                    if (((cbfd_direction_mask | (cbfd_point_lit ? cbfd_point_mask : 0)) & bit) == 0 ||
+                        (cbfd_ldir_mask & bit)) continue;
                     const float lx = cbfd_lights[l].dir[0], ly = cbfd_lights[l].dir[1], lz = cbfd_lights[l].dir[2];
                     const float d0 = lx * mv.m[0][0] + ly * mv.m[0][1] + lz * mv.m[0][2];
                     const float d1 = lx * mv.m[1][0] + ly * mv.m[1][1] + lz * mv.m[1][2];
@@ -1968,7 +1980,7 @@ struct Interpreter::Impl {
                     float lr = cbfd_lights[cbfd_nl].r;
                     float lg = cbfd_lights[cbfd_nl].g;
                     float lb = cbfd_lights[cbfd_nl].b;
-                    if (cbfd_advanced_lighting && cbfd_nl > 0) {
+                    if (cbfd_advanced_lighting && cbfd_direction_mask != 0) {
                         const int dl = cbfd_nl - 1;
                         const float d = nx * cbfd_ldir[dl][0] + ny * cbfd_ldir[dl][1] + nz * cbfd_ldir[dl][2];
                         if (d > 0.0f) {
@@ -1986,9 +1998,13 @@ struct Interpreter::Impl {
                         const float px = (clip_x + cbfd_coord_mod[8]) * cbfd_coord_mod[12];
                         const float py = (clip_y + cbfd_coord_mod[9]) * cbfd_coord_mod[13];
                         const float pz = (clip_z + cbfd_coord_mod[10]) * cbfd_coord_mod[14];
-                        for (int l = cbfd_nl - 2; l >= 0; l--) {
+                        // Retain the original reverse accumulation order.
+                        // CLZ visits only contributing slots (ARM11 has a
+                        // native CLZ), rather than scanning unused lights.
+                        for (uint32_t remaining = cbfd_point_mask; remaining != 0;) {
+                            const int l = 31 - __builtin_clz(remaining);
+                            remaining &= ~(1u << l);
                             const CbfdLight& L = cbfd_lights[l];
-                            if (L.ca_scaled <= 0.0f) continue;
                             float dir_mul = 1.0f;
                             if (cbfd_point_lit) {
                                 const float d = nx * cbfd_ldir[l][0] + ny * cbfd_ldir[l][1] + nz * cbfd_ldir[l][2];
